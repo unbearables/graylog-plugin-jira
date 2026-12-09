@@ -25,14 +25,20 @@ import java.util.Arrays;
 import java.util.Base64;
 import java.util.HashMap;
 import java.util.HashSet;
+import java.util.HexFormat;
 import java.util.Map;
 import java.util.Set;
+import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.ConcurrentMap;
+import java.util.concurrent.TimeUnit;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
+import java.util.regex.PatternSyntaxException;
 import java.util.stream.Collectors;
 
 import jakarta.inject.Inject;
-import jakarta.xml.bind.DatatypeConverter;
+import jakarta.inject.Singleton;
+import okhttp3.ConnectionPool;
 import okhttp3.HttpUrl;
 import okhttp3.MediaType;
 import okhttp3.OkHttpClient;
@@ -40,13 +46,42 @@ import okhttp3.Request;
 import okhttp3.RequestBody;
 import okhttp3.Response;
 
+@Singleton
 public class JiraClient {
 
     private static final Logger LOG = LoggerFactory.getLogger(JiraClient.class);
     private static final String HEADER_AUTH = "Authorization";
     private static final MediaType JSON = MediaType.parse("application/json; charset=utf-8");
+    private static final HexFormat HEX_UPPER = HexFormat.of().withUpperCase();
+    private static final Pattern NEW_LINES = Pattern.compile("\\r\\n|\\n|\\r");
+
+    // Jira field limits - longer values are rejected by Jira (HTTP 400) and the issue would not be created at all
+    static final int MAX_SUMMARY_LENGTH = 255;
+    static final int MAX_TEXT_LENGTH = 32_767;
+    private static final String TRUNCATED_SUFFIX = "\n... [truncated]";
+
+    // Protection of Graylog worker threads against catastrophic backtracking of user-defined hash regex
+    private static final long REGEX_TIMEOUT_MS = 2_000;
+    private static final int MAX_CACHED_ENTRIES = 64;
+    // Max. size of Jira error response body included in exception message
+    private static final long MAX_ERROR_BODY_BYTES = 4_096;
 
     private final Engine templateEngine;
+
+    /*
+     * Notifications run on Graylog job scheduler worker threads (a limited pool). The overall call timeout makes sure
+     * a slow or hanging Jira can never block a worker for long. Idle connections are kept low - notifications are rare.
+     */
+    private final OkHttpClient baseClient = new OkHttpClient.Builder()
+            .connectTimeout(10, TimeUnit.SECONDS)
+            .readTimeout(20, TimeUnit.SECONDS)
+            .writeTimeout(20, TimeUnit.SECONDS)
+            .callTimeout(30, TimeUnit.SECONDS)
+            .connectionPool(new ConnectionPool(2, 1, TimeUnit.MINUTES))
+            .build();
+    // Derived clients share connection pool and dispatcher with the base client
+    private final ConcurrentMap<String, OkHttpClient> proxyClients = new ConcurrentHashMap<>();
+    private final ConcurrentMap<String, Pattern> regexCache = new ConcurrentHashMap<>();
 
     @Inject
     public JiraClient(final Engine engine) {
@@ -54,19 +89,15 @@ public class JiraClient {
     }
 
     public void createIssue(final JiraEventNotificationConfig config, final EventNotificationModelData model) {
-        final OkHttpClient client;
-        if (Strings.isNullOrEmpty(config.proxyURL())) {
-            client = new OkHttpClient();
-        } else {
-            client = new OkHttpClient.Builder().proxy(buildProxy(config.proxyURL())).build();
-        }
-
+        final OkHttpClient client = httpClient(config.proxyURL());
 
         final Map<String, Object> templateData = JsonUtil.convertValue(model, TypeReferences.MAP_STRING_OBJECT);
         templateData.put("graylog_url", config.graylogURL());
         final JiraIssue jiraIssue = createIssueCreationRequest(config, model, templateData);
 
-        if (!Strings.isNullOrEmpty(config.searchGraylogHashField())) {
+        // Duplicate search is enabled by the Jira hash field (the Graylog hash field and regex are only optional
+        // sources for the hash value - see createMessageHash)
+        if (!Strings.isNullOrEmpty(config.searchGraylogHashJiraField()) && jiraIssue.getMessageHash() != null) {
             final String duplicateIssueId = searchForDuplicateIssue(client, config, jiraIssue);
             if (duplicateIssueId != null) {
                 LOG.debug("Duplicate JIRA issue detected with {} - issue will not be created", duplicateIssueId);
@@ -99,7 +130,7 @@ public class JiraClient {
                     LOG.debug(res.toString());
                 }
                 throw new JiraClientException("Jira (issue create) returned client error. HTTP Status=" + res.code()
-                        + ", response=" + res.body().string());
+                        + ", response=" + errorBody(res));
             }
         } catch (final IOException ex) {
             throw new JiraClientException("Failed to send POST request to Jira (issue create).", ex);
@@ -126,7 +157,7 @@ public class JiraClient {
         final String jql = "project = " + config.projectKey()
                            + (Strings.isNullOrEmpty(config.searchFilterJQL()) ? " " : " " + config.searchFilterJQL() + " ")
                            + "AND \"" + parseJiraField(config.searchGraylogHashJiraField())[1]
-                           + "\" ~ \"" + jiraIssue.getMessageHash() + "\"";
+                           + "\" ~ \"" + escapeJqlString(jiraIssue.getMessageHash()) + "\"";
 
         final HttpUrl url = constructURL(config.jiraURL(), "rest/api/2/search").newBuilder()
                 .addQueryParameter("jql", jql)
@@ -152,12 +183,12 @@ public class JiraClient {
                     LOG.debug(res.toString());
                 }
                 throw new JiraClientException("Jira (issue search) returned client error. HTTP Status=" + res.code()
-                        + ", response=" + res.body().string());
+                        + ", response=" + errorBody(res));
             }
             final String jsonData = res.body().string();
-            final JsonNode issues = JsonUtil.readValue(jsonData, JsonNode.class).get("issues");
-            if (issues != null && issues.isArray() && !issues.isEmpty()) {
-                return issues.get(0).get("id").textValue();
+            final JsonNode issues = JsonUtil.readValue(jsonData, JsonNode.class).path("issues");
+            if (issues.isArray() && !issues.isEmpty()) {
+                return issues.get(0).path("id").asText(null);
             }
             return null; // no duplicates found
         } catch (final JacksonException ex) {
@@ -172,7 +203,14 @@ public class JiraClient {
         final HttpUrl url = constructURL(config.jiraURL(), "rest/api/2/issue/" + issueId + "/comment").newBuilder()
                 .build();
 
-        final RequestBody reqBody = RequestBody.create("{\"body\":\"" + buildMessage(config.duplicateIssueComment(), model) + "\"}", JSON);
+        final String commentJson;
+        try {
+            commentJson = JsonUtil.writeValueAsString(
+                    Map.of("body", truncate(buildMessage(config.duplicateIssueComment(), model), MAX_TEXT_LENGTH)));
+        } catch (final JacksonException ex) {
+            throw new IllegalStateException("Failed to build Jira comment payload as JSON format.", ex);
+        }
+        final RequestBody reqBody = RequestBody.create(commentJson, JSON);
         final Request req = new Request.Builder()
                 .url(url)
                 .addHeader(HEADER_AUTH, basicAuthHeaderValue(config))
@@ -191,7 +229,7 @@ public class JiraClient {
                     LOG.debug(res.toString());
                 }
                 throw new JiraClientException("Jira (issue comment) returned client error. HTTP Status=" + res.code()
-                        + ", response=" + res.body().string());
+                        + ", response=" + errorBody(res));
             }
         } catch (final IOException ex) {
             throw new JiraClientException("Failed to send POST request to JIRA (issue comment).", ex);
@@ -210,10 +248,11 @@ public class JiraClient {
 
         String messageHash = createMessageHash(config, model, issueDesc);
 
+        // hash is calculated from full description (above), truncation only protects the Jira request
         return new JiraIssue(
             config.projectKey(),
-            buildMessage(config.issueSummary(), templateData),
-            issueDesc,
+            truncate(buildMessage(config.issueSummary(), templateData).strip(), MAX_SUMMARY_LENGTH),
+            truncate(issueDesc, MAX_TEXT_LENGTH),
             config.issueType(),
             config.issueAssigneeName(),
             config.issuePriority(),
@@ -256,15 +295,27 @@ public class JiraClient {
     }
 
     public String extractValueForHash(String graylogHashRegex, String description) {
-        final Pattern pattern = Pattern.compile(graylogHashRegex);
-        final Matcher matcher = pattern.matcher(description);
+        final Pattern pattern;
+        try {
+            pattern = cached(regexCache, graylogHashRegex, Pattern::compile);
+        } catch (final PatternSyntaxException e) {
+            LOG.warn("Invalid duplicate search regex <{}> - whole description is used for hash", graylogHashRegex);
+            return null;
+        }
+        final Matcher matcher = pattern.matcher(new TimeLimitedCharSequence(description, REGEX_TIMEOUT_MS));
 
         final StringBuilder sb = new StringBuilder();
-        if (matcher.find()) {
-            int i = 0;
-            do {
-                sb.append(matcher.group(i++));
-            } while (i < matcher.groupCount());
+        try {
+            if (matcher.find()) {
+                int i = 0;
+                do {
+                    sb.append(matcher.group(i++));
+                } while (i < matcher.groupCount());
+            }
+        } catch (final TimeLimitedCharSequence.TimeoutException e) {
+            LOG.warn("Duplicate search regex <{}> evaluation exceeded {} ms - whole description is used for hash",
+                    graylogHashRegex, REGEX_TIMEOUT_MS);
+            return null;
         }
         return !sb.isEmpty() ? sb.toString() : null;
     }
@@ -273,19 +324,76 @@ public class JiraClient {
         try {
             final MessageDigest md = MessageDigest.getInstance("MD5");
             md.update(text.getBytes(StandardCharsets.UTF_8));
-            return DatatypeConverter.printHexBinary(md.digest());
+            return HEX_UPPER.formatHex(md.digest());
         } catch (final NoSuchAlgorithmException e) {
             throw new IllegalStateException("Failed to create message hash", e);
         }
     }
 
-    private Proxy buildProxy(final String proxyURL) {
+    private OkHttpClient httpClient(final String proxyURL) {
+        if (Strings.isNullOrEmpty(proxyURL) || proxyURL.isBlank()) {
+            return baseClient;
+        }
+        return cached(proxyClients, proxyURL.trim(),
+                url -> baseClient.newBuilder().proxy(buildProxy(url)).build());
+    }
+
+    /**
+     * Small bounded cache - values depend only on notification configuration, so the number of entries is low.
+     */
+    private static <V> V cached(final ConcurrentMap<String, V> cache, final String key,
+                                final java.util.function.Function<String, V> loader) {
+        final V value = cache.get(key);
+        if (value != null) {
+            return value;
+        }
+        if (cache.size() >= MAX_CACHED_ENTRIES) {
+            cache.clear();
+        }
+        return cache.computeIfAbsent(key, loader);
+    }
+
+    private static String errorBody(final Response res) {
         try {
-            final URI uri = new URI(proxyURL);
-            return new Proxy(Proxy.Type.HTTP, new InetSocketAddress(uri.getHost(), uri.getPort()));
+            return res.peekBody(MAX_ERROR_BODY_BYTES).string();
+        } catch (final IOException e) {
+            return "<unable to read response body: " + e.getMessage() + ">";
+        }
+    }
+
+    static String truncate(final String text, final int maxLength) {
+        if (text == null || text.length() <= maxLength) {
+            return text;
+        }
+        int end = maxLength - TRUNCATED_SUFFIX.length();
+        if (Character.isHighSurrogate(text.charAt(end - 1))) {
+            end--; // do not split surrogate pair
+        }
+        return text.substring(0, end) + TRUNCATED_SUFFIX;
+    }
+
+    private Proxy buildProxy(final String proxyURL) {
+        final URI uri;
+        try {
+            uri = new URI(proxyURL.trim());
         } catch (final URISyntaxException e) {
             throw new JiraClientException("Proxy URL is in invalid format. Proxy URL=" + proxyURL, e);
         }
+        if (uri.getHost() == null) {
+            throw new JiraClientException("Proxy URL is in invalid format, expected http(s)://HOST:PORT. Proxy URL=" + proxyURL);
+        }
+        int port = uri.getPort();
+        if (port == -1) {
+            port = "https".equalsIgnoreCase(uri.getScheme()) ? 443 : 80;
+        }
+        return new Proxy(Proxy.Type.HTTP, new InetSocketAddress(uri.getHost(), port));
+    }
+
+    /**
+     * Escapes value to be safely used inside double-quoted JQL string.
+     */
+    static String escapeJqlString(final String value) {
+        return value.replace("\\", "\\\\").replace("\"", "\\\"");
     }
 
     private String buildMessage(final String msgTemplate, final Map<String, Object> model) {
@@ -295,14 +403,18 @@ public class JiraClient {
         } else {
             template = msgTemplate;
         }
-        return templateEngine.transform(template, model).replaceAll("\\r\\n|\\n|\\r", "\n");
+        return NEW_LINES.matcher(templateEngine.transform(template, model)).replaceAll("\n");
     }
 
     private Set<String> parseDelimitedValues(final String delimitedString) {
         if (Strings.isNullOrEmpty(delimitedString)) {
             return new HashSet<>();
         }
-        return Arrays.stream(delimitedString.split(";")).collect(Collectors.toSet());
+        // Jira rejects empty values (and labels with spaces) - "a; b;" must not fail issue creation
+        return Arrays.stream(delimitedString.split(";"))
+                .map(String::trim)
+                .filter(v -> !v.isEmpty())
+                .collect(Collectors.toCollection(java.util.LinkedHashSet::new));
     }
 
     /**
@@ -322,6 +434,13 @@ public class JiraClient {
         if (Strings.isNullOrEmpty(mapString)) {
             return new HashMap<>();
         }
-        return Splitter.on(',').withKeyValueSeparator('=').split(mapString);
+        try {
+            return Splitter.on(',').trimResults().omitEmptyStrings()
+                    .withKeyValueSeparator(Splitter.on('=').limit(2).trimResults())
+                    .split(mapString);
+        } catch (final IllegalArgumentException e) {
+            throw new JiraClientException("Issue custom fields are incorrectly formed. Expected 'key1=value1,key2=value2', but got: '"
+                    + mapString + "'", e);
+        }
     }
 }

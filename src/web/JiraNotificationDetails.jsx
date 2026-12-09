@@ -1,6 +1,6 @@
 import React from 'react';
 import PropTypes from 'prop-types';
-import ReadOnlyFormGroup from './components/ReadOnlyFormGroup';
+import { ReadOnlyFormGroup } from 'components/common';
 
 const JiraNotificationDetails = ({ notification }) => {
   return (
@@ -18,7 +18,7 @@ const JiraNotificationDetails = ({ notification }) => {
         ? <ReadOnlyFormGroup label="Credentials - username" value={notification.config.cred_username} />
         : null}
       { notification.config.cred_password
-        ? <ReadOnlyFormGroup label="Credentials - password" value={"*".repeat(notification.config.cred_password.length)} />
+        ? <ReadOnlyFormGroup label="Credentials - password" value="******" />
         : null}
       { notification.config.project_key
         ? <ReadOnlyFormGroup label="JIRA Project key" value={notification.config.project_key} />

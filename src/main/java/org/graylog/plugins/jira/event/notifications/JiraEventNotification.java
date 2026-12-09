@@ -41,6 +41,10 @@ public class JiraEventNotification implements EventNotification {
             jiraClient.createIssue(config, model);
         } catch (final JiraClientException e) {
             throw new PermanentEventNotificationException("JiraEventNotification is triggered but failed sending request", e);
+        } catch (final RuntimeException e) {
+            // Unexpected errors (e.g. template rendering) are reported through Graylog's notification error handling
+            // instead of escaping into the job scheduler
+            throw new PermanentEventNotificationException("JiraEventNotification failed unexpectedly: " + e.getMessage(), e);
         }
     }
 }

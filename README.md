@@ -2,7 +2,12 @@
 
 A Graylog event notification plugin for creating [Jira](https://www.atlassian.com/software/jira) issues.
 
-**Required Graylog version:** 3.1.3 and later
+**Required Graylog version:** 7.2.3 and later (Java 21)
+
+| Plugin version | Graylog version |
+|----------------|-----------------|
+| 3.x            | 7.2.3+          |
+| 2.x            | 6.x             |
 
 Installation
 ------------
@@ -57,9 +62,13 @@ Contribution
 Getting development started
 ---------------------------
 
-This project is using Maven 3. Requires Java 8 or higher and `yarn`.
+This project is using Maven 3 and requires Java 21. Node.js and `yarn` are downloaded by Maven automatically.
 
 * Clone this repository.
+* Clone [graylog2-server](https://github.com/Graylog2/graylog2-server) **next to** this repository and check out
+  the tag matching the parent version in `pom.xml` (e.g. `git checkout 7.2.3`). The web interface build of this plugin
+  uses it (see `build.config.js`); its web interface dependencies need to be installed and the vendor manifest built
+  (`cd graylog2-web-interface && yarn install && yarn webpack --config webpack.vendor.ts`).
 * Run `mvn package` to build a JAR file.
 * Copy generated JAR file in target directory to your Graylog plugin directory.
 * Restart the Graylog.

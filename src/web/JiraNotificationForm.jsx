@@ -1,7 +1,6 @@
 import React from "react";
 import PropTypes from "prop-types";
-import lodash from "lodash";
-import { FormGroup, ControlLabel, FormControl, HelpBlock } from "react-bootstrap";
+import { FormGroup, ControlLabel, FormControl, HelpBlock } from "components/bootstrap";
 
 class JiraNotificationForm extends React.Component {
   static propTypes = {
@@ -12,8 +11,7 @@ class JiraNotificationForm extends React.Component {
 
   propagateChange = (key, value) => {
     const { config, onChange } = this.props;
-    const nextConfig = lodash.cloneDeep(config);
-    nextConfig[key] = value;
+    const nextConfig = { ...config, [key]: value };
     onChange(nextConfig);
   };
 
@@ -56,7 +54,7 @@ class JiraNotificationForm extends React.Component {
           controlId="notification-proxy-url"
           validationState={this.getValidationState(validationErrors, "proxy_url")}
         >
-          <ControlLabel>Proxy URL <small class="text-muted">(Optional)</small></ControlLabel>
+          <ControlLabel>Proxy URL <small className="text-muted">(Optional)</small></ControlLabel>
           <FormControl
             name="proxy_url"
             type="text"
@@ -69,7 +67,7 @@ class JiraNotificationForm extends React.Component {
           controlId="notification-graylog-url"
           validationState={this.getValidationState(validationErrors, "graylog_url")}
         >
-          <ControlLabel>Graylog URL <small class="text-muted">(Optional)</small></ControlLabel>
+          <ControlLabel>Graylog URL <small className="text-muted">(Optional)</small></ControlLabel>
           <FormControl
             name="graylog_url"
             type="text"
@@ -141,7 +139,7 @@ class JiraNotificationForm extends React.Component {
           controlId="notification-issue-assignee-name"
           validationState={this.getValidationState(validationErrors, "issue_assignee_name")}
         >
-          <ControlLabel>JIRA Issue assignee username <small class="text-muted">(Optional)</small></ControlLabel>
+          <ControlLabel>JIRA Issue assignee username <small className="text-muted">(Optional)</small></ControlLabel>
           <FormControl
             name="issue_assignee_name"
             type="text"
@@ -154,7 +152,7 @@ class JiraNotificationForm extends React.Component {
           controlId="notification-issue-priority"
           validationState={this.getValidationState(validationErrors, "issue_priority")}
         >
-          <ControlLabel>JIRA Issue priority <small class="text-muted">(Optional)</small></ControlLabel>
+          <ControlLabel>JIRA Issue priority <small className="text-muted">(Optional)</small></ControlLabel>
           <FormControl
             name="issue_priority"
             type="text"
@@ -167,7 +165,7 @@ class JiraNotificationForm extends React.Component {
           controlId="notification-issue-labels"
           validationState={this.getValidationState(validationErrors, "issue_labels")}
         >
-          <ControlLabel>JIRA Issue labels <small class="text-muted">(Optional)</small></ControlLabel>
+          <ControlLabel>JIRA Issue labels <small className="text-muted">(Optional)</small></ControlLabel>
           <FormControl
             name="issue_labels"
             type="text"
@@ -180,7 +178,7 @@ class JiraNotificationForm extends React.Component {
           controlId="notification-issue-components"
           validationState={this.getValidationState(validationErrors, "issue_components")}
         >
-          <ControlLabel>JIRA Issue components <small class="text-muted">(Optional)</small></ControlLabel>
+          <ControlLabel>JIRA Issue components <small className="text-muted">(Optional)</small></ControlLabel>
           <FormControl
             name="issue_components"
             type="text"
@@ -193,7 +191,7 @@ class JiraNotificationForm extends React.Component {
           controlId="notification-issue-environment"
           validationState={this.getValidationState(validationErrors, "issue_environment")}
         >
-          <ControlLabel>JIRA Issue environment <small class="text-muted">(Optional)</small></ControlLabel>
+          <ControlLabel>JIRA Issue environment <small className="text-muted">(Optional)</small></ControlLabel>
           <FormControl
             name="issue_environment"
             type="text"
@@ -206,7 +204,7 @@ class JiraNotificationForm extends React.Component {
           controlId="notification-issue-custom-fields"
           validationState={this.getValidationState(validationErrors, "issue_custom_fields")}
         >
-          <ControlLabel>JIRA Issue custom fields <small class="text-muted">(Optional)</small></ControlLabel>
+          <ControlLabel>JIRA Issue custom fields <small className="text-muted">(Optional)</small></ControlLabel>
           <FormControl
             name="issue_custom_fields"
             type="text"
@@ -250,7 +248,7 @@ class JiraNotificationForm extends React.Component {
           controlId="notification-search-graylog-hash-jira-field"
           validationState={this.getValidationState(validationErrors, "search_graylog_hash_jira_field")}
         >
-          <ControlLabel>Search for duplicate issues custom Jira field <small class="text-muted">(Optional)</small></ControlLabel>
+          <ControlLabel>Search for duplicate issues custom Jira field <small className="text-muted">(Optional)</small></ControlLabel>
           <FormControl
             name="search_graylog_hash_jira_field"
             type="text"
@@ -263,7 +261,7 @@ class JiraNotificationForm extends React.Component {
           controlId="notification-search-graylog-hash-field"
           validationState={this.getValidationState(validationErrors, "search_graylog_hash_field")}
         >
-          <ControlLabel>Search for duplicate issues custom Graylog field <small class="text-muted">(Optional)</small></ControlLabel>
+          <ControlLabel>Search for duplicate issues custom Graylog field <small className="text-muted">(Optional)</small></ControlLabel>
           <FormControl
             name="search_graylog_hash_field"
             type="text"
@@ -276,7 +274,7 @@ class JiraNotificationForm extends React.Component {
           controlId="notification-search-graylog-hash-regex"
           validationState={this.getValidationState(validationErrors, "search_graylog_hash_regex")}
         >
-          <ControlLabel>Search for duplicate issues description regex <small class="text-muted">(Optional)</small></ControlLabel>
+          <ControlLabel>Search for duplicate issues description regex <small className="text-muted">(Optional)</small></ControlLabel>
           <FormControl
             name="search_graylog_hash_regex"
             type="text"
@@ -289,7 +287,7 @@ class JiraNotificationForm extends React.Component {
           controlId="notification-search-filter-jql"
           validationState={this.getValidationState(validationErrors, "search_filter_jql")}
         >
-          <ControlLabel>Search filter JQL - duplicate filter <small class="text-muted">(Optional)</small></ControlLabel>
+          <ControlLabel>Search filter JQL - duplicate filter <small className="text-muted">(Optional)</small></ControlLabel>
           <FormControl
             name="search_filter_jql"
             type="text"
@@ -302,7 +300,7 @@ class JiraNotificationForm extends React.Component {
           controlId="notification-duplicate-issue-comment"
           validationState={this.getValidationState(validationErrors, "duplicate_issue_comment")}
         >
-          <ControlLabel>Comment inserted in duplicate found issue <small class="text-muted">(Optional)</small></ControlLabel>
+          <ControlLabel>Comment inserted in duplicate found issue <small className="text-muted">(Optional)</small></ControlLabel>
           <FormControl
             name="duplicate_issue_comment"
             type="text"

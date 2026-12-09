@@ -37,7 +37,7 @@ class JiraNotificationSummary extends React.Component {
           </tr>
           <tr>
             <td>Credentials password</td>
-            <td>{notification.config.cred_password}</td>
+            <td>{notification.config.cred_password ? "******" : ""}</td>
           </tr>
 
           <tr>

@@ -19,6 +19,7 @@ import org.graylog2.plugin.rest.ValidationResult;
 
 import java.net.URI;
 import java.net.URISyntaxException;
+import java.util.Arrays;
 import java.util.Objects;
 import java.util.regex.Pattern;
 import java.util.regex.PatternSyntaxException;
@@ -79,6 +80,7 @@ public abstract class JiraEventNotificationConfig implements EventNotificationCo
             *Fields:*
             ${foreach event.fields field} ${field.key}: ${field.value}
             ${end}
+            ${end}
             ${if backlog}
             --- [Backlog] ---
             *Messages:*
@@ -88,8 +90,7 @@ public abstract class JiraEventNotificationConfig implements EventNotificationCo
             ${message}
             ```
             ${end}
-            ${end}"
-        """;
+            ${end}""";
 
     @JsonProperty(FIELD_JIRA_URL)
     @NotBlank
@@ -205,6 +206,15 @@ public abstract class JiraEventNotificationConfig implements EventNotificationCo
         }
         if (!searchGraylogHashJiraField().isEmpty() && !searchGraylogHashJiraField().contains("=")) {
             validation.addError(FIELD_SEARCH_GRAYLOG_HASH_JIRA_FIELD, FIELD_SEARCH_GRAYLOG_HASH_JIRA_FIELD + " is incorrectly filled.");
+        }
+        if (!issueCustomFields().isBlank()) {
+            final boolean malformed = Arrays.stream(issueCustomFields().split(","))
+                    .map(String::trim)
+                    .filter(entry -> !entry.isEmpty())
+                    .anyMatch(entry -> entry.indexOf('=') < 1);
+            if (malformed) {
+                validation.addError(FIELD_ISSUE_CUSTOM_FIELDS, FIELD_ISSUE_CUSTOM_FIELDS + " must be in format 'key1=value1,key2=value2'.");
+            }
         }
         if (!searchGraylogHashRegex().isEmpty()) {
             try {

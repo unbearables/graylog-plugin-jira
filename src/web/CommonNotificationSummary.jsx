@@ -1,6 +1,7 @@
 import React from "react";
 import PropTypes from "prop-types";
-import { Table, Button } from "react-bootstrap";
+import { Table, Button } from "components/bootstrap";
+import { Icon } from "components/common";
 import styles from "CommonNotificationSummary.css";
 
 class CommonNotificationSummary extends React.Component {
@@ -35,9 +36,7 @@ class CommonNotificationSummary extends React.Component {
               bsSize="xsmall"
               onClick={this.toggleDisplayDetails}
             >
-              <i
-                className={`fa fa-caret-${displayDetails ? "down" : "right"}`}
-              />
+              <Icon name={`arrow_${displayDetails ? "drop_down" : "right"}`} />
               &nbsp;
               {displayDetails ? "Less details" : "More details"}
             </Button>
